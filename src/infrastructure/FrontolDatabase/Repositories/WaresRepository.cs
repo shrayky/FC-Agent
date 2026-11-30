@@ -114,6 +114,7 @@ public class WaresRepository : IFrontolWares
 
         row.Name = name;
         row.Mark = ExtraString(extra, "mark", row.Mark);
+        row.RewardVal = ExtraDouble(extra, "rewardVal", row.RewardVal);
         row.ParentId = parent?.Id ?? 0;
         row.HierLevel = parent == null ? 0 : (parent.HierLevel ?? 0) + 1;
         row.Flags = ExtraInt(extra, "flags", isWare ? 6 : 0);

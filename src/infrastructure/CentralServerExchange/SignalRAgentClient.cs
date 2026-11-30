@@ -168,7 +168,8 @@ public class SignalRAgentClient
             settings.DatabaseConnection.DatabasePath,
             settings.DatabaseConnection.LogDatabasePath,
             PhysicalDiskHealthReader.List(settings.DatabaseConnection.DatabasePath),
-            DriverAto10lLogsSizeReader.TotalBytes(message => _logger.LogWarning(message)));
+            DriverAto10lLogsSizeReader.TotalBytes(message => _logger.LogWarning(message)),
+            AtolFptrGrpcLogsSizeReader.TotalBytes(message => _logger.LogWarning(message)));
 
     private async Task RegisterAgentAsync()
     {

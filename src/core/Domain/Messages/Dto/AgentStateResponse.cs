@@ -14,5 +14,6 @@ public record AgentStateResponse : Message
     public AgentData AgentInformation { get; set; } = new();
     public string FrontolVersion { get; set; } = string.Empty;
     public List<LicenseInformation> Licenses { get; set; } = [];
+    public List<OfdCashRegisterState> OfdStates { get; set; } = [];
     public int DeferredReceiptsCount { get; set; }
 }

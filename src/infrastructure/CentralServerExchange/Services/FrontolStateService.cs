@@ -70,10 +70,12 @@ public class FrontolStateService
                 settings.DatabaseConnection.DatabasePath,
                 settings.DatabaseConnection.LogDatabasePath,
                 PhysicalDiskHealthReader.List(settings.DatabaseConnection.DatabasePath),
-                DriverAto10lLogsSizeReader.TotalBytes(message => _logger.LogWarning(message))),
+                DriverAto10lLogsSizeReader.TotalBytes(message => _logger.LogWarning(message)),
+                AtolFptrGrpcLogsSizeReader.TotalBytes(message => _logger.LogWarning(message))),
             
             FrontolVersion = frontolVersion,
             Licenses = (await _atolLicenseService.Read(cancellationToken)).Licenses.ToList(),
+            OfdStates = OfdStateFile.Read(message => _logger.LogWarning(message)),
             DeferredReceiptsCount = deferredReceiptsCount,
         };
         

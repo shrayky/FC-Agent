@@ -50,4 +50,9 @@ public class SprT
 
     [Column("WARETYPE")]
     public int WareType { get; set; }
+
+    // Домен Frontol: REWARDVAL NOT NULL и без DEFAULT. Пропуск колонки в INSERT даёт NULL
+    // и validation error. Чтение тоже не nullable: пустого значения в базе не бывает.
+    [Column("REWARDVAL")]
+    public double RewardVal { get; set; }
 }

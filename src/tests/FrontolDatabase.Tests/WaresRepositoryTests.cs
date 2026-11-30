@@ -56,6 +56,35 @@ public class WaresRepositoryTests
         var group = _db.Wares!.Single(w => w.Code == 1 && w.IsWare == 0);
         var ware = _db.Wares!.Single(w => w.Code == 10 && w.IsWare == 1);
         Assert.That(ware.ParentId, Is.EqualTo(group.Id));
+        Assert.That(group.RewardVal, Is.EqualTo(0));
+        Assert.That(ware.RewardVal, Is.EqualTo(0));
+    }
+
+    [Test]
+    public async Task Apply_повторная_запись_не_затирает_RewardVal()
+    {
+        _db.Wares!.Add(new SprT { Id = 100, Code = 10, Name = "кола", IsWare = 1, RewardVal = 12.5 });
+        await _db.SaveChangesAsync();
+
+        var result = await _repository.Apply([], [Ware(10, "1", "кола новая")]);
+
+        Assert.That(result.IsSuccess, Is.True);
+        var ware = _db.Wares!.Single(w => w.Code == 10 && w.IsWare == 1);
+        Assert.That(ware.RewardVal, Is.EqualTo(12.5));
+        Assert.That(ware.Name, Is.EqualTo("кола новая"));
+    }
+
+    [Test]
+    public async Task Apply_rewardVal_из_extra_пишется_и_при_обновлении()
+    {
+        _db.Wares!.Add(new SprT { Id = 100, Code = 10, Name = "кола", IsWare = 1, RewardVal = 12.5 });
+        await _db.SaveChangesAsync();
+
+        var extra = Extra("""{"rewardVal":3.5}""");
+        var result = await _repository.Apply([], [Ware(10, "1", "кола", extra)]);
+
+        Assert.That(result.IsSuccess, Is.True);
+        Assert.That(_db.Wares!.Single(w => w.Code == 10).RewardVal, Is.EqualTo(3.5));
     }
 
     [Test]

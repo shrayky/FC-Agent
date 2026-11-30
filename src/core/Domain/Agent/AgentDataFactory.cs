@@ -11,7 +11,8 @@ public static class AgentDataFactory
         string mainGdbPath = "",
         string logGdbPath = "",
         IReadOnlyList<PhysicalDiskHealth>? disks = null,
-        long driverAto10lLogsSize = 0)
+        long driverAto10lLogsSize = 0,
+        long atolFptrGrpcLogsSize = 0)
     {
         return new AgentData
         {
@@ -25,7 +26,8 @@ public static class AgentDataFactory
             Disks = [..(disks ?? [])],
             MainGdbSize = DriveMetricsReader.FileSize(mainGdbPath),
             LogGdbSize = DriveMetricsReader.FileSize(logGdbPath),
-            DriverAto10lLogsSize = driverAto10lLogsSize
+            DriverAto10lLogsSize = driverAto10lLogsSize,
+            AtolFptrGrpcLogsSize = atolFptrGrpcLogsSize
         };
     }
 }

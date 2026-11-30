@@ -13,4 +13,5 @@ public class AgentData
     public long MainGdbSize { get; set; }
     public long LogGdbSize { get; set; }
     public long DriverAto10lLogsSize { get; set; }
+    public long AtolFptrGrpcLogsSize { get; set; }
 }
