@@ -14,6 +14,10 @@
 		<Copyright>© Automation. https://fcommander.ru</Copyright>
 
 		<PublishAot>true</PublishAot>
+		<!-- Без этого SDK берёт ILCompiler и NativeAOT-runtime из бандла SDK (10.0.12),
+		     а они уязвимы (CVE-2026-111497, GHSA-p3jp-9v83-76w9; исправлено в 10.0.14).
+		     Версия поднимает заодно Microsoft.NETCore.App.Runtime.NativeAOT.**RID**. -->
+		<RuntimeFrameworkVersion>10.0.14</RuntimeFrameworkVersion>
 		<InvariantGlobalization>true</InvariantGlobalization>
 		<StackTraceSupport>false</StackTraceSupport>
 		<UseSystemResourceKeys>true</UseSystemResourceKeys>

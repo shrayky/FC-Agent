@@ -72,6 +72,10 @@ class Build : NukeBuild
     /// <summary>
     /// Публикует host Native AOT — нативный exe без JIT, стартует без установленного .NET.
     /// PublishSingleFile нельзя: AOT уже даёт один native-файл.
+    /// RuntimeFrameworkVersion задаётся и здесь, потому что PublishAot приходит глобальным
+    /// свойством во все проекты решения: без него библиотеки тянут ILCompiler из бандла SDK
+    /// (10.0.12, CVE-2026-111497 / GHSA-p3jp-9v83-76w9) и сборка ругается NU1903.
+    /// Значение то же, что в HostApp.csproj.
     /// </summary>
     void PublishHost(string rid)
     {
@@ -83,6 +87,7 @@ class Build : NukeBuild
             .SetSelfContained(true)
             .SetPublishSingleFile(false)
             .SetProperty("PublishAot", "true")
+            .SetProperty("RuntimeFrameworkVersion", "10.0.14")
             .SetOutput(HostPublish));
     }
 
