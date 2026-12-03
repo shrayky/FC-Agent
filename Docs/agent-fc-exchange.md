@@ -2,7 +2,7 @@
 
 Указатель сообщений SignalR. Поля пакетов здесь не описаны: их смотреть в DTO.
 Отдельные контракты: [логи агента](agent-logs-signalr-api.md),
-[состояние касс и логи jRpc](agent-state-ofd-and-grpc-logs.md).
+[состояние касс и логи gRpc](agent-state-ofd-and-grpc-logs.md).
 
 Hub: `{CentralServerSettings.Address}/hubs/exchange`.
 

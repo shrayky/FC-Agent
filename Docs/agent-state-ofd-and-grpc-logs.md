@@ -1,4 +1,4 @@
-# Состояние касс ОФД и размер логов Atol jRpc
+# Состояние касс ОФД и размер логов Atol gRpc
 
 Дополнение к уже существующему пакету состояния агента. Новых `MessageType` и hub-методов нет:
 `fc` продолжает принимать `AgentStateMessage`. Пока свойств нет в модели `fc`, JSON их просто
@@ -9,16 +9,16 @@
 | Что | Где |
 | --- | --- |
 | Пакет | `src/core/Domain/Messages/Dto/AgentStateResponse.cs` |
-| Размер логов jRpc | `AgentData.AtolFptrGrpcLogsSize` |
+| Размер логов gRpc | `AgentData.AtolFptrGrpcLogsSize` |
 | Состояние касс | `AgentStateResponse.OfdStates`, тип `OfdCashRegisterState` |
 | Чтение `OfdState` | `OfdStateFile` → `OfdStateText` |
-| Размер каталога jRpc | `AtolFptrGrpcLogsSizeReader` |
+| Размер каталога gRpc | `AtolFptrGrpcLogsSizeReader` |
 | Отправка | hub-метод `AgentStateMessage`, раз в 10 минут (в Debug — раз в минуту) |
 
 `messageType` по-прежнему `0` (`AgentState`). JSON в примерах схематичный: SignalR приводит
 имена свойств к camelCase.
 
-## 1. Размер логов Atol jRpc
+## 1. Размер логов Atol gRpc
 
 Поле внутри `agentInformation`, рядом с `driverAto10lLogsSize`. Это отдельный каталог,
 в размер логов драйвера ККТ он не входит.
