@@ -1,6 +1,6 @@
 namespace Domain.Agent;
 
-// Логи Atol jRpc лежат в каталоге данных машины, не в профиле кассира.
+// Логи Atol gRpc лежат в каталоге данных машины, не в профиле кассира.
 public static class AtolFptrGrpcLogsSizeReader
 {
     public static long TotalBytes(Action<string>? onError = null)
