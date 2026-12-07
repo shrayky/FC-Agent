@@ -12,6 +12,8 @@ public record SalesPosition
     public double SumWd { get; init; }
     public bool Storno { get; init; }
     public int PrintGroupCode { get; init; }
-    public string GroupCode { get; init; } = string.Empty;
+    public int GroupCode { get; init; }
     public string GroupName { get; init; } = string.Empty;
+    public string AccountingWareCode { get; init; } = string.Empty;
+    public string AccountingGroupCode { get; init; } = string.Empty;
 }

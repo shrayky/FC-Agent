@@ -94,6 +94,40 @@ public class SettingsRepository: IFrontolSettings
         return Result.Success();
     }
 
+    // Нет строки — режим 0: так выгрузка работает сейчас.
+    // Повтор NAME читаем из строки с меньшим Id, как остальные настройки.
+    // Неизвестное значение не подменяем нулём, иначе код УС уйдёт как код Frontol.
+    public async Task<Result<WareCodeToMarkMode>> WareCodeToMark()
+    {
+        const string name = "WareCodeToMark";
+
+        if (_ctx.Settings == null)
+            return Result.Failure<WareCodeToMarkMode>("Не удалось открыть Settings");
+
+        var rows = await _ctx.Settings.AsNoTracking()
+            .Where(row => row.Name == name)
+            .Select(row => new SettingValue { Id = row.Id, Value = row.Value })
+            .ToListAsync();
+
+        if (rows.Count == 0)
+            return Result.Success(WareCodeToMarkMode.Code);
+
+        var value = rows.MinBy(row => row.Id)!.Value?.Trim() ?? string.Empty;
+        return value switch
+        {
+            "0" => Result.Success(WareCodeToMarkMode.Code),
+            "1" => Result.Success(WareCodeToMarkMode.Mark),
+            "2" => Result.Success(WareCodeToMarkMode.Padded),
+            _ => Result.Failure<WareCodeToMarkMode>($"Неизвестное значение настройки WareCodeToMark: {value}")
+        };
+    }
+
+    private sealed class SettingValue
+    {
+        public int Id { get; set; }
+        public string? Value { get; set; }
+    }
+
     public async Task<Result<string>> GetSetting(string name)
     {
         if (_ctx.Settings == null)

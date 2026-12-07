@@ -13,11 +13,16 @@ public class SalesDocumentsRepository : IFrontolSalesDocuments
 {
     private readonly ILogger<SalesDocumentsRepository> _logger;
     private readonly MainDbCtx _ctx;
+    private readonly IFrontolSettings _settings;
 
-    public SalesDocumentsRepository(ILogger<SalesDocumentsRepository> logger, MainDbCtx ctx)
+    public SalesDocumentsRepository(
+        ILogger<SalesDocumentsRepository> logger,
+        MainDbCtx ctx,
+        IFrontolSettings settings)
     {
         _logger = logger;
         _ctx = ctx;
+        _settings = settings;
     }
 
     public async Task<Result<IReadOnlyList<SalesDocument>>> After(long lastDocumentNumber, int limit)
@@ -30,6 +35,10 @@ public class SalesDocumentsRepository : IFrontolSalesDocuments
 
         try
         {
+            var mode = await _settings.WareCodeToMark();
+            if (mode.IsFailure)
+                return Result.Failure<IReadOnlyList<SalesDocument>>(mode.Error);
+
             var today = DateTime.Today;
             var documents = await _ctx.Documents!
                 .AsNoTracking()
@@ -62,7 +71,7 @@ public class SalesDocumentsRepository : IFrontolSalesDocuments
 
             // Продажам нужны только код и наименование товара: берём их проекцией,
             // чтобы nullable-поля справочника Frontol не роняли чтение чеков.
-            var waresByCode = new Dictionary<int, string>();
+            var waresByCode = new Dictionary<int, SalesWareRow>();
 
             if (wareCodes.Count > 0)
             {
@@ -70,7 +79,22 @@ public class SalesDocumentsRepository : IFrontolSalesDocuments
 
                 waresByCode = wares
                     .GroupBy(ware => ware.Code)
-                    .ToDictionary(group => group.Key, group => group.First().Name);
+                    .ToDictionary(group => group.Key, group => group.First());
+            }
+
+            var parentIds = waresByCode.Values
+                .Select(ware => ware.ParentId ?? 0)
+                .Where(id => id != 0)
+                .Distinct()
+                .ToList();
+
+            var groupsById = new Dictionary<int, SalesGroupRow>();
+            if (parentIds.Count > 0)
+            {
+                var groups = await FirebirdQuery.Load(parentIds, FirebirdQuery.KeyBatch, GroupsByIdsQuery);
+                groupsById = groups
+                    .GroupBy(group => group.Id)
+                    .ToDictionary(group => group.Key, group => group.First());
             }
 
             var cashierIds = documents
@@ -116,7 +140,9 @@ public class SalesDocumentsRepository : IFrontolSalesDocuments
                 .Select(document => Map(
                     document,
                     byDocument.GetValueOrDefault(document.Id) ?? [],
+                    mode.Value,
                     waresByCode,
+                    groupsById,
                     cashiersById,
                     paymentsByCode,
                     docKindsById))
@@ -184,19 +210,47 @@ public class SalesDocumentsRepository : IFrontolSalesDocuments
             .Where(FirebirdQuery.OrEquals<SprT, int>(parameter, property, wareCodes));
     }
 
-    // Только код и наименование. Поля справочника Frontol в базе nullable, и их чтение
-    // роняло весь сбор продаж (DBNull -> int), поэтому путь продаж держим узким.
-    internal IQueryable<SalesWareName> WareNamesByCodesQuery(IReadOnlyList<int> wareCodes) =>
-        WaresByCodesQuery(wareCodes).Select(ware => new SalesWareName
+    // Код, наименование, артикул и родитель. Остальные поля справочника nullable
+    // и их чтение роняло сбор продаж (DBNull -> int), поэтому проекцию держим узкой.
+    internal IQueryable<SalesWareRow> WareNamesByCodesQuery(IReadOnlyList<int> wareCodes) =>
+        WaresByCodesQuery(wareCodes).Select(ware => new SalesWareRow
         {
             Code = ware.Code,
-            Name = ware.Name
+            Name = ware.Name,
+            Mark = ware.Mark,
+            ParentId = ware.ParentId
         });
 
-    internal sealed class SalesWareName
+    internal sealed class SalesWareRow
     {
         public int Code { get; set; }
         public string Name { get; set; } = string.Empty;
+        public string? Mark { get; set; }
+        public int? ParentId { get; set; }
+    }
+
+    internal IQueryable<SalesGroupRow> GroupsByIdsQuery(IReadOnlyList<int> ids)
+    {
+        var parameter = Expression.Parameter(typeof(SprT), "w");
+        var property = Expression.Property(parameter, nameof(SprT.Id));
+        return _ctx.Wares!
+            .AsNoTracking()
+            .Where(FirebirdQuery.OrEquals<SprT, int>(parameter, property, ids))
+            .Select(ware => new SalesGroupRow
+            {
+                Id = ware.Id,
+                Code = ware.Code,
+                Name = ware.Name,
+                Mark = ware.Mark
+            });
+    }
+
+    internal sealed class SalesGroupRow
+    {
+        public int Id { get; set; }
+        public int Code { get; set; }
+        public string Name { get; set; } = string.Empty;
+        public string? Mark { get; set; }
     }
 
     internal IQueryable<TranzT> TransactionsByDocumentIdsQuery(IReadOnlyList<long> documentIds)
@@ -238,7 +292,9 @@ public class SalesDocumentsRepository : IFrontolSalesDocuments
     private static SalesDocument Map(
         Document document,
         List<TranzT> transactions,
-        Dictionary<int, string> wareNames,
+        WareCodeToMarkMode mode,
+        Dictionary<int, SalesWareRow> wares,
+        Dictionary<int, SalesGroupRow> groups,
         Dictionary<int, User> cashiers,
         Dictionary<int, Payment> payments,
         Dictionary<int, DocKind> docKinds)
@@ -261,7 +317,7 @@ public class SalesDocumentsRepository : IFrontolSalesDocuments
                 .Where(IsPosition)
                 .OrderBy(t => t.PosNumb)
                 .ThenBy(t => t.Id)
-                .Select(t => MapPosition(t, wareNames))
+                .Select(t => MapPosition(t, mode, wares, groups))
                 .ToList(),
             Payments = MapPayments(transactions, payments)
         };
@@ -276,17 +332,23 @@ public class SalesDocumentsRepository : IFrontolSalesDocuments
         return document.CloseUserId is { } userId && userId != 0 ? userId.ToString() : string.Empty;
     }
 
-    private static SalesPosition MapPosition(TranzT transaction, Dictionary<int, string> wareNames)
+    private static SalesPosition MapPosition(
+        TranzT transaction,
+        WareCodeToMarkMode mode,
+        Dictionary<int, SalesWareRow> wares,
+        Dictionary<int, SalesGroupRow> groups)
     {
-        var name = wareNames.TryGetValue(transaction.WareCode, out var catalogName)
-            ? catalogName
-            : transaction.WareMark;
+        wares.TryGetValue(transaction.WareCode, out var ware);
+        SalesGroupRow? group = null;
+        if (ware?.ParentId is int parentId && parentId != 0)
+            groups.TryGetValue(parentId, out group);
+
         var storno = IsStorno(transaction);
 
         return new SalesPosition
         {
             WareCode = transaction.WareCode,
-            Name = name,
+            Name = ware != null ? ware.Name : transaction.WareMark,
             Barcode = transaction.Barcode,
             Quantity = storno ? -transaction.Quantity : transaction.Quantity,
             Price = transaction.Price,
@@ -296,10 +358,22 @@ public class SalesDocumentsRepository : IFrontolSalesDocuments
             Storno = storno,
             // TRANZT.PRINTGROUPCLOSE — код группы печати, не ID.
             PrintGroupCode = transaction.PrintGroupClose,
-            GroupCode = string.Empty,
-            GroupName = string.Empty
+            GroupCode = group?.Code ?? 0,
+            GroupName = group?.Name ?? string.Empty,
+            AccountingWareCode = ware == null ? string.Empty : AccountingCode(mode, ware.Code, ware.Mark),
+            AccountingGroupCode = group == null ? string.Empty : AccountingCode(mode, group.Code, group.Mark)
         };
     }
+
+    // Режим 0 оставляет код УС пустым: наружу уходит WareCode.
+    // Режим 2 дополняет число до 10 знаков — ведущие нули в SPRT не хранятся.
+    private static string AccountingCode(WareCodeToMarkMode mode, int code, string? mark) =>
+        mode switch
+        {
+            WareCodeToMarkMode.Mark => mark ?? string.Empty,
+            WareCodeToMarkMode.Padded when code > 0 => code.ToString().PadLeft(10, '0'),
+            _ => string.Empty
+        };
 
     private static List<SalesPayment> MapPayments(List<TranzT> transactions, Dictionary<int, Payment> payments)
     {

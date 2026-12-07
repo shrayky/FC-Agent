@@ -1,4 +1,6 @@
+using CSharpFunctionalExtensions;
 using Domain.Frontol.Enums;
+using Domain.Frontol.Interfaces;
 using FrontolDatabase.Entitys;
 using FrontolDatabase.Repositories;
 using Microsoft.EntityFrameworkCore;
@@ -30,9 +32,17 @@ public class SalesDocumentsRepositoryTests
         _dbContext.DocKinds.Add(new DocKind { Id = 1, Code = 1, Name = "Продажа" });
         _dbContext.SaveChanges();
 
-        _repository = new SalesDocumentsRepository(
+        _repository = Repository(WareCodeToMarkMode.Code);
+    }
+
+    private SalesDocumentsRepository Repository(WareCodeToMarkMode mode)
+    {
+        var settings = new Mock<IFrontolSettings>();
+        settings.Setup(s => s.WareCodeToMark()).ReturnsAsync(Result.Success(mode));
+        return new SalesDocumentsRepository(
             new Mock<ILogger<SalesDocumentsRepository>>().Object,
-            _dbContext);
+            _dbContext,
+            settings.Object);
     }
 
     [TearDown]
@@ -214,7 +224,8 @@ public class SalesDocumentsRepositoryTests
         ctx.Wares = ctx.Set<SprT>();
         var repository = new SalesDocumentsRepository(
             new Mock<ILogger<SalesDocumentsRepository>>().Object,
-            ctx);
+            ctx,
+            new Mock<IFrontolSettings>().Object);
 
         var sql = repository.WaresByCodesQuery([2, 3]).ToQueryString();
 
@@ -235,26 +246,132 @@ public class SalesDocumentsRepositoryTests
         ctx.Wares = ctx.Set<SprT>();
         var repository = new SalesDocumentsRepository(
             new Mock<ILogger<SalesDocumentsRepository>>().Object,
-            ctx);
+            ctx,
+            new Mock<IFrontolSettings>().Object);
 
         var sql = repository.WareNamesByCodesQuery([2, 3]).ToQueryString();
 
         Assert.That(sql, Does.Contain("NAME"));
+        Assert.That(sql, Does.Contain("MARK").IgnoreCase);
+        Assert.That(sql, Does.Contain("PARENTID").IgnoreCase);
         Assert.That(sql, Does.Not.Contain("OWNERBDO").IgnoreCase);
         Assert.That(sql, Does.Not.Contain("INSCHNG").IgnoreCase);
         Assert.That(sql, Does.Not.Contain("MEASURE").IgnoreCase);
-        Assert.That(sql, Does.Not.Contain("PARENTID").IgnoreCase);
         Assert.That(sql, Does.Not.Contain("TAXGROUPID").IgnoreCase);
     }
 
-    private async Task SeedWare(int code, string name)
+    [Test]
+    public async Task After_режим_0_отдаёт_код_группы_без_кода_УС()
+    {
+        await SeedGroup(10, 7, "Напитки", "GRP");
+        await SeedWare(2, "Кофе", "ABC", parentId: 10);
+        await SeedClosedSale(101, 201, 10);
+
+        var result = await _repository.After(0, 50);
+
+        Assert.That(result.IsSuccess, Is.True);
+        var position = result.Value.Single().Positions.Single();
+        Assert.That(position.WareCode, Is.EqualTo(2));
+        Assert.That(position.GroupCode, Is.EqualTo(7));
+        Assert.That(position.GroupName, Is.EqualTo("Напитки"));
+        Assert.That(position.AccountingWareCode, Is.Empty);
+        Assert.That(position.AccountingGroupCode, Is.Empty);
+    }
+
+    [Test]
+    public async Task After_режим_1_отдаёт_артикул_товара_и_группы()
+    {
+        await SeedGroup(10, 7, "Напитки", "GRP");
+        await SeedWare(2, "Кофе", "ABC", parentId: 10);
+        await SeedClosedSale(101, 201, 10);
+        _repository = Repository(WareCodeToMarkMode.Mark);
+
+        var result = await _repository.After(0, 50);
+
+        Assert.That(result.IsSuccess, Is.True);
+        var position = result.Value.Single().Positions.Single();
+        Assert.That(position.WareCode, Is.EqualTo(2));
+        Assert.That(position.GroupCode, Is.EqualTo(7));
+        Assert.That(position.AccountingWareCode, Is.EqualTo("ABC"));
+        Assert.That(position.AccountingGroupCode, Is.EqualTo("GRP"));
+    }
+
+    [Test]
+    public async Task After_режим_2_дополняет_код_нулями_до_10_знаков()
+    {
+        await SeedGroup(10, 5, "Напитки");
+        await SeedWare(123, "Кофе", parentId: 10);
+        await SeedClosedSale(101, 201, 10, wareCode: 123);
+        _repository = Repository(WareCodeToMarkMode.Padded);
+
+        var result = await _repository.After(0, 50);
+
+        Assert.That(result.IsSuccess, Is.True);
+        var position = result.Value.Single().Positions.Single();
+        Assert.That(position.WareCode, Is.EqualTo(123));
+        Assert.That(position.GroupCode, Is.EqualTo(5));
+        Assert.That(position.AccountingWareCode, Is.EqualTo("0000000123"));
+        Assert.That(position.AccountingGroupCode, Is.EqualTo("0000000005"));
+    }
+
+    [Test]
+    public async Task After_без_товара_в_справочнике_не_заполняет_код_УС()
+    {
+        await SeedClosedSale(101, 201, 10);
+        _repository = Repository(WareCodeToMarkMode.Mark);
+
+        var result = await _repository.After(0, 50);
+
+        Assert.That(result.IsSuccess, Is.True);
+        var position = result.Value.Single().Positions.Single();
+        Assert.That(position.WareCode, Is.EqualTo(2));
+        Assert.That(position.GroupCode, Is.EqualTo(0));
+        Assert.That(position.GroupName, Is.Empty);
+        Assert.That(position.AccountingWareCode, Is.Empty);
+        Assert.That(position.AccountingGroupCode, Is.Empty);
+    }
+
+    [Test]
+    public async Task After_неизвестная_настройка_не_отдаёт_чеки()
+    {
+        await SeedWare(2, "Кофе");
+        await SeedClosedSale(101, 201, 10);
+        var settings = new Mock<IFrontolSettings>();
+        settings.Setup(s => s.WareCodeToMark())
+            .ReturnsAsync(Result.Failure<WareCodeToMarkMode>("Неизвестное значение настройки WareCodeToMark: 9"));
+        _repository = new SalesDocumentsRepository(
+            new Mock<ILogger<SalesDocumentsRepository>>().Object,
+            _dbContext,
+            settings.Object);
+
+        var result = await _repository.After(0, 50);
+
+        Assert.That(result.IsSuccess, Is.False);
+    }
+
+    private async Task SeedWare(int code, string name, string mark = "", int? parentId = null)
     {
         _dbContext.Wares!.Add(new SprT
         {
             Id = code,
             Code = code,
             Name = name,
+            Mark = mark,
+            ParentId = parentId,
             IsWare = 1
+        });
+        await _dbContext.SaveChangesAsync();
+    }
+
+    private async Task SeedGroup(int id, int code, string name, string mark = "")
+    {
+        _dbContext.Wares!.Add(new SprT
+        {
+            Id = id,
+            Code = code,
+            Name = name,
+            Mark = mark,
+            IsWare = 0
         });
         await _dbContext.SaveChangesAsync();
     }
@@ -303,13 +420,14 @@ public class SalesDocumentsRepositoryTests
         int? paymentCode = null,
         double? paymentSum = null,
         int documentKindId = 1,
-        int printGroupCode = 0)
+        int printGroupCode = 0,
+        int wareCode = 2)
     {
         _dbContext.Documents!.Add(Closed(id, checkNumber, summ, DocumentStateEnum.Closed, type, closeDate, documentKindId));
         var rows = new List<TranzT>
         {
             Open(id + 1000, id, 1, summ),
-            Ware(id + 2000, id, wareCode: 2, pos: 1, price: summ, printGroupCode: printGroupCode)
+            Ware(id + 2000, id, wareCode, pos: 1, price: summ, printGroupCode: printGroupCode)
         };
         if (paymentCode is not null)
             rows.Add(Pay(id + 3000, id, paymentCode.Value, paymentSum ?? summ, printGroupCode));

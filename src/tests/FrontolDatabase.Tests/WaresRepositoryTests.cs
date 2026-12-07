@@ -1,4 +1,6 @@
 using System.Text.Json;
+using CSharpFunctionalExtensions;
+using Domain.Frontol.Enums;
 using Domain.Frontol.Interfaces;
 using Domain.Frontol.Models.Wares;
 using FrontolDatabase.Entitys;
@@ -14,10 +16,11 @@ public class WaresRepositoryTests
 {
     private MainDbCtx _db = null!;
     private WaresRepository _repository = null!;
+    private Mock<IFrontolSettings> _settings = null!;
     private int _nextId = 9000;
 
     [SetUp]
-    public void SetUp()
+    public async Task SetUp()
     {
         var options = new DbContextOptionsBuilder<MainDbCtx>()
             .UseInMemoryDatabase(Guid.NewGuid().ToString())
@@ -32,14 +35,20 @@ public class WaresRepositoryTests
         _db.TaxGroups = _db.Set<TaxGroup>();
         _db.PrintGroups = _db.Set<PrintGroup>();
 
+        _db.Wares.Add(new SprT { Id = 1, Code = 1, Name = "группа", IsWare = 0, Deleted = 0 });
+        await _db.SaveChangesAsync();
+
         _nextId = 9000;
         var mainDb = new Mock<IFrontolMainDb>();
         mainDb.Setup(m => m.NextChangeId()).Returns(() => Task.FromResult(_nextId++));
+        _settings = new Mock<IFrontolSettings>();
+        _settings.Setup(s => s.WareCodeToMark()).ReturnsAsync(Result.Success(WareCodeToMarkMode.Code));
 
         _repository = new WaresRepository(
             new Mock<ILogger<WaresRepository>>().Object,
             _db,
-            mainDb.Object);
+            mainDb.Object,
+            _settings.Object);
     }
 
     [TearDown]
@@ -136,6 +145,148 @@ public class WaresRepositoryTests
         Assert.That(rows, Has.Count.EqualTo(1));
         Assert.That(rows[0].WareId, Is.EqualTo(ware.Id));
     }
+
+    [Test]
+    public async Task Apply_повтор_кода_в_пакете_оставляет_последний()
+    {
+        var result = await _repository.Apply(
+            [],
+            [Ware(10, "1", "первая"), Ware(10, "1", "вторая")]);
+
+        Assert.That(result.IsSuccess, Is.True);
+        var wares = _db.Wares!.Where(row => row.Code == 10 && row.IsWare == 1).ToList();
+        Assert.That(wares, Has.Count.EqualTo(1));
+        Assert.That(wares[0].Name, Is.EqualTo("вторая"));
+    }
+
+    [Test]
+    public async Task Apply_повтор_артикула_в_пакете_оставляет_последний()
+    {
+        Mode(WareCodeToMarkMode.Mark);
+
+        var result = await _repository.Apply(
+            [],
+            [
+                Ware(10, "", "первая", Extra("""{"mark":"COLA"}""")),
+                Ware(11, "", "вторая", Extra("""{"mark":"COLA"}"""))
+            ]);
+
+        Assert.That(result.IsSuccess, Is.True);
+        var wares = _db.Wares!.Where(row => row.Mark == "COLA" && row.IsWare == 1).ToList();
+        Assert.That(wares, Has.Count.EqualTo(1));
+        Assert.That(wares[0].Name, Is.EqualTo("вторая"));
+        Assert.That(wares[0].Code, Is.EqualTo(11));
+    }
+
+    [Test]
+    public async Task Apply_без_родителя_не_записывает_пачку()
+    {
+        var result = await _repository.Apply([], [Ware(10, "99", "кола")]);
+
+        Assert.That(result.IsSuccess, Is.False);
+        Assert.That(_db.Wares!.Any(row => row.Code == 10), Is.False);
+    }
+
+    [Test]
+    public async Task Apply_режим_1_ищет_товар_по_артикулу_и_не_меняет_код()
+    {
+        Mode(WareCodeToMarkMode.Mark);
+        _db.Wares!.Add(new SprT { Id = 100, Code = 15, Mark = "COLA", Name = "старая", IsWare = 1, Deleted = 0 });
+        await _db.SaveChangesAsync();
+
+        var result = await _repository.Apply(
+            [Group("GRP", "напитки")],
+            [Ware(40, "GRP", "кола", Extra("""{"mark":"COLA"}"""))]);
+
+        Assert.That(result.IsSuccess, Is.True);
+        var ware = _db.Wares!.Single(row => row.Mark == "COLA" && row.IsWare == 1);
+        var group = _db.Wares!.Single(row => row.Mark == "GRP" && row.IsWare == 0);
+        Assert.That(ware.Code, Is.EqualTo(15));
+        Assert.That(ware.Name, Is.EqualTo("кола"));
+        Assert.That(ware.ParentId, Is.EqualTo(group.Id));
+    }
+
+    [Test]
+    public async Task Apply_режим_1_группе_без_числа_назначает_код()
+    {
+        Mode(WareCodeToMarkMode.Mark);
+
+        var first = await _repository.Apply([Group("ABC", "чай")], []);
+        var created = _db.Wares!.Single(row => row.Mark == "ABC");
+        var second = await _repository.Apply([Group("ABC", "чай новый")], []);
+
+        Assert.That(first.IsSuccess, Is.True);
+        Assert.That(second.IsSuccess, Is.True);
+        Assert.That(_db.Wares!.Count(row => row.Mark == "ABC"), Is.EqualTo(1));
+        Assert.That(created.Code, Is.GreaterThan(0));
+        Assert.That(created.Name, Is.EqualTo("чай новый"));
+    }
+
+    [Test]
+    public async Task Apply_режим_1_удалённую_строку_переписывает_кодом()
+    {
+        Mode(WareCodeToMarkMode.Mark);
+        _db.Wares!.Add(new SprT { Id = 100, Code = 15, Mark = "COLA", IsWare = 1, Deleted = 1 });
+        await _db.SaveChangesAsync();
+
+        var result = await _repository.Apply([], [Ware(40, "", "кола", Extra("""{"mark":"COLA"}"""))]);
+
+        Assert.That(result.IsSuccess, Is.True);
+        var ware = _db.Wares!.Single(row => row.Id == 100);
+        Assert.That(ware.Code, Is.EqualTo(40));
+        Assert.That(ware.Deleted, Is.EqualTo(0));
+    }
+
+    [Test]
+    public async Task Apply_режим_2_ищет_по_числу_без_нулей()
+    {
+        Mode(WareCodeToMarkMode.Padded);
+        _db.Wares!.Add(new SprT { Id = 50, Code = 5, Mark = "ART", Name = "старый", IsWare = 0, Deleted = 0 });
+        await _db.SaveChangesAsync();
+
+        var first = await _repository.Apply(
+            [Group("0000000005", "чай")],
+            [Ware(123, "0000000005", "кола")]);
+        var second = await _repository.Apply([Group("5", "чай новый")], []);
+
+        Assert.That(first.IsSuccess, Is.True);
+        Assert.That(second.IsSuccess, Is.True);
+        var group = _db.Wares!.Single(row => row.Id == 50);
+        Assert.That(group.Code, Is.EqualTo(5));
+        Assert.That(group.Mark, Is.EqualTo("ART"));
+        Assert.That(group.Name, Is.EqualTo("чай новый"));
+        Assert.That(_db.Wares!.Count(row => row.Code == 5 && row.IsWare == 0), Is.EqualTo(1));
+        var ware = _db.Wares!.Single(row => row.Code == 123);
+        Assert.That(ware.Mark, Is.Empty);
+        Assert.That(ware.ParentId, Is.EqualTo(group.Id));
+    }
+
+    [Test]
+    public async Task Apply_режим_1_не_меняет_вид_записи()
+    {
+        Mode(WareCodeToMarkMode.Mark);
+        _db.Wares!.Add(new SprT { Id = 100, Code = 9, Mark = "ABC", IsWare = 1, Deleted = 0 });
+        await _db.SaveChangesAsync();
+
+        var result = await _repository.Apply([Group("ABC", "группа")], []);
+
+        Assert.That(result.IsSuccess, Is.False);
+        Assert.That(_db.Wares!.Count(row => row.Mark == "ABC"), Is.EqualTo(1));
+    }
+
+    [Test]
+    public async Task Apply_артикул_длиннее_20_знаков_не_пишет_пачку()
+    {
+        Mode(WareCodeToMarkMode.Mark);
+
+        var result = await _repository.Apply([Group(new string('A', 21), "длинная")], []);
+
+        Assert.That(result.IsSuccess, Is.False);
+        Assert.That(_db.Wares!.Any(row => row.Name == "длинная"), Is.False);
+    }
+
+    private void Mode(WareCodeToMarkMode mode) =>
+        _settings.Setup(s => s.WareCodeToMark()).ReturnsAsync(Result.Success(mode));
 
     private static WareGroup Group(string code, string name) => new()
     {

@@ -1,9 +1,11 @@
 using System.Linq.Expressions;
 using System.Text.Json;
 using CSharpFunctionalExtensions;
+using Domain.Frontol.Enums;
 using Domain.Frontol.Interfaces;
 using Domain.Frontol.Models.Wares;
 using FrontolDatabase.Entitys;
+using FrontolDatabase.Mapping;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 
@@ -16,12 +18,18 @@ public class WaresRepository : IFrontolWares
     private readonly ILogger<WaresRepository> _logger;
     private readonly MainDbCtx _ctx;
     private readonly IFrontolMainDb _mainDb;
+    private readonly IFrontolSettings _settings;
 
-    public WaresRepository(ILogger<WaresRepository> logger, MainDbCtx ctx, IFrontolMainDb mainDb)
+    public WaresRepository(
+        ILogger<WaresRepository> logger,
+        MainDbCtx ctx,
+        IFrontolMainDb mainDb,
+        IFrontolSettings settings)
     {
         _logger = logger;
         _ctx = ctx;
         _mainDb = mainDb;
+        _settings = settings;
     }
 
     public async Task<Result> Apply(IReadOnlyList<WareGroup> groups, IReadOnlyList<WareItem> wares)
@@ -31,48 +39,44 @@ public class WaresRepository : IFrontolWares
             if (_ctx.Wares == null)
                 return Result.Failure("Не удалось открыть SPRT");
 
-            var groupByCode = await LoadGroups(groups, wares);
-            var wareByCode = await LoadWares(wares);
+            var mode = await _settings.WareCodeToMark();
+            if (mode.IsFailure)
+                return Result.Failure(mode.Error);
+
+            var plan = WareLoadPlan.Create(mode.Value, groups, wares);
+            if (plan.IsFailure)
+                return Result.Failure(plan.Error);
+
+            var batch = plan.Value;
+            var rows = await LoadRows(batch);
+            var rejected = batch.Reject(rows);
+            if (rejected != null)
+                return Result.Failure(rejected);
+
             var taxByCode = await LoadTaxGroups(groups, wares);
             var printByCode = await LoadPrintGroups(groups, wares);
+            var parents = batch.Parents(rows);
+            var allocator = await Allocator(batch);
 
-            foreach (var group in groups)
+            foreach (var planned in batch.Groups)
             {
-                var code = ParseCode(group.GroupCode);
-                if (code == 0)
-                    continue;
-
-                var parent = FindGroup(groupByCode, ParseCode(group.ParentCode));
-                var row = await UpsertSprT(
-                    groupByCode.GetValueOrDefault(code),
-                    code,
-                    isWare: false,
-                    group.Name,
-                    parent,
-                    group.Extra,
-                    taxByCode,
-                    printByCode);
-                groupByCode[code] = row;
+                var existing = batch.Existing(planned, rows);
+                var code = batch.Code(planned, existing, allocator.Next);
+                var row = await UpsertSprT(existing, code, planned, batch.Mode, taxByCode, printByCode);
+                parents[batch.Key(planned)] = row;
             }
 
-            foreach (var ware in wares)
-            {
-                if (ware.WareCode == 0)
-                    continue;
+            foreach (var planned in batch.ParentsFirst())
+                batch.AssignParent(parents[batch.Key(planned)], planned, parents);
 
-                var parent = FindGroup(groupByCode, ParseCode(ware.GroupCode));
-                var row = await UpsertSprT(
-                    wareByCode.GetValueOrDefault(ware.WareCode),
-                    ware.WareCode,
-                    isWare: true,
-                    ware.Name,
-                    parent,
-                    ware.Extra,
-                    taxByCode,
-                    printByCode);
-                wareByCode[ware.WareCode] = row;
-                await ApplyBarcodes(row.Id, ware.Extra);
-                await ApplyRemainAndPrice(row.Id, ware.Extra);
+            foreach (var planned in batch.Wares)
+            {
+                var existing = batch.Existing(planned, rows);
+                var code = batch.Code(planned, existing, allocator.Next);
+                var row = await UpsertSprT(existing, code, planned, batch.Mode, taxByCode, printByCode);
+                batch.AssignParent(row, planned, parents);
+                await ApplyBarcodes(row.Id, planned.Extra);
+                await ApplyRemainAndPrice(row.Id, planned.Extra);
             }
 
             await _ctx.SaveChangesAsync();
@@ -85,17 +89,26 @@ public class WaresRepository : IFrontolWares
         }
     }
 
+    private async Task<WareLoadPlan.CodeAllocator> Allocator(WareLoadPlan plan)
+    {
+        var needsCode = plan.Groups.Concat(plan.Wares).Any(item => item.GenerateCode);
+        if (!needsCode)
+            return plan.Allocator(0);
+
+        var max = await _ctx.Wares!.MaxAsync(row => (int?)row.Code) ?? 0;
+        return plan.Allocator(max);
+    }
+
     private async Task<SprT> UpsertSprT(
         SprT? existing,
         int code,
-        bool isWare,
-        string name,
-        SprT? parent,
-        JsonElement extra,
+        WareLoadPlan.Row planned,
+        WareCodeToMarkMode mode,
         Dictionary<int, int> taxByCode,
         Dictionary<int, int> printByCode)
     {
         SprT row;
+        var rewriteCode = existing == null || mode != WareCodeToMarkMode.Mark || existing.Deleted != 0;
         if (existing == null)
         {
             var id = await _mainDb.NextChangeId();
@@ -103,26 +116,28 @@ public class WaresRepository : IFrontolWares
             {
                 Id = id,
                 Code = code,
-                IsWare = isWare ? 1 : 0
+                IsWare = planned.IsWare ? 1 : 0
             };
             _ctx.Wares!.Add(row);
         }
         else
         {
             row = existing;
+            if (rewriteCode)
+                row.Code = code;
         }
 
-        row.Name = name;
-        row.Mark = ExtraString(extra, "mark", row.Mark);
-        row.RewardVal = ExtraDouble(extra, "rewardVal", row.RewardVal);
-        row.ParentId = parent?.Id ?? 0;
-        row.HierLevel = parent == null ? 0 : (parent.HierLevel ?? 0) + 1;
-        row.Flags = ExtraInt(extra, "flags", isWare ? 6 : 0);
-        row.WareType = ExtraInt(extra, "wareType", 0);
-        row.Measure = ExtraInt(extra, "measure", 0);
-        row.ItemType = ExtraInt(extra, "itemType", 0);
-        row.TaxGroupId = ResolveId(taxByCode, ExtraInt(extra, "taxGroupCode", 0));
-        row.PrintGroupClose = ResolveId(printByCode, ExtraInt(extra, "printGroupCloseCode", 0));
+        row.Name = planned.Name;
+        row.Mark = mode == WareCodeToMarkMode.Mark
+            ? planned.Mark
+            : ExtraString(planned.Extra, "mark", row.Mark);
+        row.RewardVal = ExtraDouble(planned.Extra, "rewardVal", row.RewardVal);
+        row.Flags = ExtraInt(planned.Extra, "flags", planned.IsWare ? 6 : 0);
+        row.WareType = ExtraInt(planned.Extra, "wareType", 0);
+        row.Measure = ExtraInt(planned.Extra, "measure", 0);
+        row.ItemType = ExtraInt(planned.Extra, "itemType", 0);
+        row.TaxGroupId = ResolveId(taxByCode, ExtraInt(planned.Extra, "taxGroupCode", 0));
+        row.PrintGroupClose = ResolveId(printByCode, ExtraInt(planned.Extra, "printGroupCloseCode", 0));
         row.Deleted = 0;
         return row;
     }
@@ -230,41 +245,25 @@ public class WaresRepository : IFrontolWares
         }
     }
 
-    private async Task<Dictionary<int, SprT>> LoadGroups(
-        IReadOnlyList<WareGroup> groups,
-        IReadOnlyList<WareItem> wares)
+    private async Task<List<SprT>> LoadRows(WareLoadPlan plan)
     {
-        var codes = groups
-            .Select(group => ParseCode(group.GroupCode))
-            .Concat(groups.Select(group => ParseCode(group.ParentCode)))
-            .Concat(wares.Select(ware => ParseCode(ware.GroupCode)))
-            .Where(code => code != 0)
-            .Distinct()
-            .ToList();
-        if (codes.Count == 0)
-            return [];
+        if (plan.Mode == WareCodeToMarkMode.Mark)
+            return await LoadBy(plan.Marks(), nameof(SprT.Mark));
 
-        var rows = await FirebirdQuery.Load(codes, FirebirdQuery.KeyBatch, batch => QueryByCodes(batch, isWare: 0));
-        return rows.ToDictionary(row => row.Code);
+        return await LoadBy(plan.Codes(), nameof(SprT.Code));
     }
 
-    private async Task<Dictionary<int, SprT>> LoadWares(IReadOnlyList<WareItem> wares)
+    private async Task<List<SprT>> LoadBy<TKey>(IReadOnlyList<TKey> keys, string propertyName)
     {
-        var codes = wares.Select(ware => ware.WareCode).Where(code => code != 0).Distinct().ToList();
-        if (codes.Count == 0)
+        if (keys.Count == 0 || _ctx.Wares == null)
             return [];
 
-        var rows = await FirebirdQuery.Load(codes, FirebirdQuery.KeyBatch, batch => QueryByCodes(batch, isWare: 1));
-        return rows.ToDictionary(row => row.Code);
-    }
-
-    private IQueryable<SprT> QueryByCodes(IReadOnlyList<int> codes, int isWare)
-    {
-        var parameter = Expression.Parameter(typeof(SprT), "w");
-        var property = Expression.Property(parameter, nameof(SprT.Code));
-        return _ctx.Wares!
-            .Where(ware => ware.IsWare == isWare)
-            .Where(FirebirdQuery.OrEquals<SprT, int>(parameter, property, codes));
+        return await FirebirdQuery.Load(keys, FirebirdQuery.KeyBatch, batch =>
+        {
+            var parameter = Expression.Parameter(typeof(SprT), "w");
+            var property = Expression.Property(parameter, propertyName);
+            return _ctx.Wares.Where(FirebirdQuery.OrEquals<SprT, TKey>(parameter, property, batch));
+        });
     }
 
     private async Task<Dictionary<int, int>> LoadTaxGroups(
@@ -307,9 +306,6 @@ public class WaresRepository : IFrontolWares
         return rows.ToDictionary(row => row.Code, row => row.Id);
     }
 
-    private static SprT? FindGroup(Dictionary<int, SprT> groupByCode, int code) =>
-        code == 0 ? null : groupByCode.GetValueOrDefault(code);
-
     private static int ResolveId(Dictionary<int, int> byCode, int code) =>
         code != 0 && byCode.TryGetValue(code, out var id) ? id : 0;
 
@@ -324,9 +320,6 @@ public class WaresRepository : IFrontolWares
             .Distinct()
             .ToList();
     }
-
-    private static int ParseCode(string value) =>
-        int.TryParse(value, out var code) ? code : 0;
 
     private static int ExtraInt(JsonElement extra, string name, int fallback)
     {
@@ -377,5 +370,4 @@ public class WaresRepository : IFrontolWares
         value = default;
         return extra.ValueKind == JsonValueKind.Object && extra.TryGetProperty(name, out value);
     }
-
 }
