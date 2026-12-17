@@ -347,7 +347,7 @@ public class SalesDocumentsRepository : IFrontolSalesDocuments
 
         return new SalesPosition
         {
-            WareCode = transaction.WareCode,
+            WareCode = transaction.WareCode.ToString(),
             Name = ware != null ? ware.Name : transaction.WareMark,
             Barcode = transaction.Barcode,
             Quantity = storno ? -transaction.Quantity : transaction.Quantity,
@@ -358,7 +358,7 @@ public class SalesDocumentsRepository : IFrontolSalesDocuments
             Storno = storno,
             // TRANZT.PRINTGROUPCLOSE — код группы печати, не ID.
             PrintGroupCode = transaction.PrintGroupClose,
-            GroupCode = group?.Code ?? 0,
+            GroupCode = (group?.Code ?? 0).ToString(),
             GroupName = group?.Name ?? string.Empty,
             AccountingWareCode = ware == null ? string.Empty : AccountingCode(mode, ware.Code, ware.Mark),
             AccountingGroupCode = group == null ? string.Empty : AccountingCode(mode, group.Code, group.Mark)

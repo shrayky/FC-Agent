@@ -279,24 +279,32 @@ internal sealed class WareLoadPlan
         if (parent.Error != null)
             return PlanResult.Fail(parent.Error);
 
+        var text = ware.WareCode?.Trim() ?? string.Empty;
+
         if (mode == WareCodeToMarkMode.Code)
         {
-            if (ware.WareCode == 0)
+            var code = ParseCode(text);
+            if (code == 0)
                 return PlanResult.Skip();
 
-            return PlanResult.Ok(CatalogRow(true, ware.WareCode, string.Empty, false, parent, ware.Name, ware.Extra));
+            return PlanResult.Ok(CatalogRow(true, code, string.Empty, false, parent, ware.Name, ware.Extra));
         }
 
         if (mode == WareCodeToMarkMode.Padded)
         {
-            if (ware.WareCode <= 0)
+            if (text.Length == 0)
+                return PlanResult.Skip();
+            if (!TryUnpad(text, out var code))
+                return PlanResult.Fail($"Код товара не число: {text}");
+            if (code <= 0)
                 return PlanResult.Skip();
 
-            return PlanResult.Ok(CatalogRow(true, ware.WareCode, string.Empty, false, parent, ware.Name, ware.Extra));
+            return PlanResult.Ok(CatalogRow(true, code, string.Empty, false, parent, ware.Name, ware.Extra));
         }
 
         var mark = MarkOf(ware.Extra);
-        if (ware.WareCode == 0 && mark.Length == 0)
+        var numeric = int.TryParse(text, out var parsed) && parsed > 0;
+        if (!numeric && mark.Length == 0)
             return PlanResult.Skip();
 
         var length = TooLong(mark, "Артикул товара");
@@ -305,7 +313,7 @@ internal sealed class WareLoadPlan
         if (mark.Length == 0)
             return PlanResult.Fail("Для товара не задан артикул");
 
-        return PlanResult.Ok(CatalogRow(true, ware.WareCode, mark, ware.WareCode <= 0, parent, ware.Name, ware.Extra));
+        return PlanResult.Ok(CatalogRow(true, numeric ? parsed : 0, mark, !numeric, parent, ware.Name, ware.Extra));
     }
 
     private static ParentPlan PlanParent(WareCodeToMarkMode mode, string? parentCode)

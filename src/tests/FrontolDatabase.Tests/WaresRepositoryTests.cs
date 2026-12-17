@@ -294,7 +294,10 @@ public class WaresRepositoryTests
         Name = name
     };
 
-    private static WareItem Ware(int code, string groupCode, string name, JsonElement extra = default) => new()
+    private static WareItem Ware(int code, string groupCode, string name, JsonElement extra = default) =>
+        Ware(code.ToString(), groupCode, name, extra);
+
+    private static WareItem Ware(string code, string groupCode, string name, JsonElement extra = default) => new()
     {
         WareCode = code,
         GroupCode = groupCode,

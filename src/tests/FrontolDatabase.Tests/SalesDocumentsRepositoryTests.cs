@@ -271,8 +271,8 @@ public class SalesDocumentsRepositoryTests
 
         Assert.That(result.IsSuccess, Is.True);
         var position = result.Value.Single().Positions.Single();
-        Assert.That(position.WareCode, Is.EqualTo(2));
-        Assert.That(position.GroupCode, Is.EqualTo(7));
+        Assert.That(position.WareCode, Is.EqualTo("2"));
+        Assert.That(position.GroupCode, Is.EqualTo("7"));
         Assert.That(position.GroupName, Is.EqualTo("Напитки"));
         Assert.That(position.AccountingWareCode, Is.Empty);
         Assert.That(position.AccountingGroupCode, Is.Empty);
@@ -290,8 +290,8 @@ public class SalesDocumentsRepositoryTests
 
         Assert.That(result.IsSuccess, Is.True);
         var position = result.Value.Single().Positions.Single();
-        Assert.That(position.WareCode, Is.EqualTo(2));
-        Assert.That(position.GroupCode, Is.EqualTo(7));
+        Assert.That(position.WareCode, Is.EqualTo("2"));
+        Assert.That(position.GroupCode, Is.EqualTo("7"));
         Assert.That(position.AccountingWareCode, Is.EqualTo("ABC"));
         Assert.That(position.AccountingGroupCode, Is.EqualTo("GRP"));
     }
@@ -308,8 +308,8 @@ public class SalesDocumentsRepositoryTests
 
         Assert.That(result.IsSuccess, Is.True);
         var position = result.Value.Single().Positions.Single();
-        Assert.That(position.WareCode, Is.EqualTo(123));
-        Assert.That(position.GroupCode, Is.EqualTo(5));
+        Assert.That(position.WareCode, Is.EqualTo("123"));
+        Assert.That(position.GroupCode, Is.EqualTo("5"));
         Assert.That(position.AccountingWareCode, Is.EqualTo("0000000123"));
         Assert.That(position.AccountingGroupCode, Is.EqualTo("0000000005"));
     }
@@ -324,8 +324,8 @@ public class SalesDocumentsRepositoryTests
 
         Assert.That(result.IsSuccess, Is.True);
         var position = result.Value.Single().Positions.Single();
-        Assert.That(position.WareCode, Is.EqualTo(2));
-        Assert.That(position.GroupCode, Is.EqualTo(0));
+        Assert.That(position.WareCode, Is.EqualTo("2"));
+        Assert.That(position.GroupCode, Is.EqualTo("0"));
         Assert.That(position.GroupName, Is.Empty);
         Assert.That(position.AccountingWareCode, Is.Empty);
         Assert.That(position.AccountingGroupCode, Is.Empty);
