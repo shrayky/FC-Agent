@@ -325,6 +325,8 @@ JSON в примерах — camelCase, как его пишет протоко�
 
 Тот же `code` группы уходит в уже существующем пакете продаж, hub-метод `SalesDocuments` (`messageType` = `9`). Новых методов нет.
 
+С версии агента 2.21 `wareCode` и `groupCode` в `SalesDocuments` — строки. Агент ниже 2.21 шлёт их числами и с `fc` 2.20 несовместим: `fc` выключает ему сбор продаж (`SalesSyncSettings.LoadSales = false`) до обновления.
+
 `printGroupCode` — код из `TRANZT.PRINTGROUPCLOSE`, не id. `0` — группа не задана. Стыкуется с `settings.printGroups[].code`.
 
 | Где | Свойство |
@@ -335,7 +337,7 @@ JSON в примерах — camelCase, как его пишет протоко�
 ```json
 {
   "positions": [
-    { "wareCode": 2, "printGroupCode": 3 }
+    { "wareCode": "2", "printGroupCode": 3 }
   ],
   "payments": [
     { "paymentCode": 1, "sum": 50, "printGroupCode": 3 }
