@@ -8,7 +8,7 @@
         public const string ServiceName = "DS:FC Agent";
         
         public const int Version = 2;
-        public const int Assembly = 21;
+        public const int Assembly = 22;
 
         public static object Information() => new { Name, Version, Assembly, Description};
     }
