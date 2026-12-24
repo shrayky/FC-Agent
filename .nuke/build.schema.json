@@ -101,7 +101,7 @@
       "properties": {
         "Architecture": {
           "type": "string",
-          "description": "Архитектура пакета: x64 или x86"
+          "description": "Архитектура пакета: x86 или x64. По умолчанию x86, как agents-builds"
         },
         "DotNetRuntimeInstaller": {
           "type": "string",
